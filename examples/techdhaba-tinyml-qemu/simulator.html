@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Motor Vibration Simulator · TechDhaba</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#081322;color:#ecf5ff;font:1rem/1.55 system-ui,sans-serif}
+main{max-width:880px;margin:auto;padding:2rem 1rem}
+header{border-bottom:1px solid #284054;margin-bottom:1rem;padding-bottom:1rem}
+h1,h2,p{margin:.25rem 0 .6rem}h1{font-size:clamp(1.8rem,5vw,3.5rem);line-height:1.08}h2{font-size:1.15rem}
+small,label{color:#aed1e3}header small{color:#57eddc;font-weight:700}
+section{background:#102135;border:1px solid #284054;border-radius:1rem;padding:1rem}
+.controls{display:flex;gap:.55rem;flex-wrap:wrap;margin:.7rem 0}
+button{background:#182e45;color:inherit;border:1px solid #49687d;border-radius:.5rem;padding:.5rem .8rem;font:inherit;cursor:pointer}
+button[aria-pressed=true]{background:#57eddc;color:#081322;border-color:#57eddc}input{width:100%;accent-color:#57eddc}
+canvas{display:block;width:100%;height:180px;background:#0a1727;border-radius:.6rem;margin:.8rem 0}
+dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:.75rem;margin:1rem 0}
+dl div{background:#0a1727;padding:.75rem;border-radius:.5rem}
+dt{color:#aed1e3;font-size:.85rem}dd{margin:0;font:700 1.3rem ui-monospace,monospace}
+.status{margin:1rem 0 0;font-weight:700}
+.lamp{display:inline-block;width:.8rem;height:.8rem;border-radius:50%;background:#577084;margin-right:.45rem}
+.lamp.on{background:#ffbd58;box-shadow:0 0 14px #ffbd58}
+</style>
+<main>
+<header><small>TechDhaba · TinyML</small><h1>Motor vibration simulator</h1>
+<p>Change the simulated vibration and see how the firmware’s model decides when to light an LED.</p></header>
+<section>
+<h2>Simulated accelerometer window</h2>
+<div class="controls">
+<button type="button" data-case="normal" aria-pressed="true">Steady motor</button>
+<button type="button" data-case="unusual" aria-pressed="false">Strong vibration</button>
+</div>
+<label for="amplitude">Custom vibration amplitude <output id="level">12</output></label>
+<input id="amplitude" type="range" min="0" max="60" value="12">
+<canvas id="scope" role="img" aria-label="Simulated waveform of 16 accelerometer samples, centered at 1000 counts"></canvas>
+<small>16 samples · vertical range 880 to 1120 counts</small>
+<dl>
+<div><dt>Mean absolute deviation</dt><dd id="deviation"></dd></div>
+<div><dt>Mean sample-to-sample change</dt><dd id="step"></dd></div>
+<div><dt>Squared distance to normal</dt><dd id="normal"></dd></div>
+<div><dt>Squared distance to unusual</dt><dd id="unusual"></dd></div>
+</dl>
+<p class="status" role="status"><span id="lamp" class="lamp" aria-hidden="true"></span><span id="decision"></span></p>
+<small>The closer learned profile wins. A tie counts as normal.</small>
+</section>
+</main>
+<script>
+const centers = {"normal":[10,10],"unusual":[33,32]}; // generated model
+const presets = {
+  normal: [998,1011,1025,1013,1001,987,976,988,1002,1013,1024,1010,997,989,977,989],
+  unusual: [1001,1037,1076,1039,998,962,925,963,999,1036,1074,1040,1003,964,924,961]
+};
+const shape = [0,1,2,1,0,-1,-2,-1];
+const $ = id => document.getElementById(id);
+const buttons = Array.from(document.querySelectorAll('[data-case]'));
+let samples = presets.normal;
+
+function classify(window) {
+  const mean = Math.floor(window.reduce((sum, n) => sum + n, 0) / window.length);
+  const deviation = Math.floor(window.reduce((sum, n) => sum + Math.abs(n - mean), 0) / window.length);
+  const step = Math.floor(window.slice(1).reduce((sum, n, i) => sum + Math.abs(n - window[i]), 0) / (window.length - 1));
+  const distance = ([x, y]) => (deviation - x) ** 2 + (step - y) ** 2;
+  return {deviation, step, normal: distance(centers.normal), unusual: distance(centers.unusual)};
+}
+
+function draw() {
+  const canvas = $('scope');
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(scale, scale);
+  const x = i => 12 + i * (width - 24) / (samples.length - 1);
+  const y = n => 12 + (1120 - n) * (height - 24) / 240;
+  ctx.strokeStyle = '#284054';
+  ctx.beginPath();
+  for (const n of [880,940,1000,1060,1120]) {
+    ctx.moveTo(x(0), y(n));
+    ctx.lineTo(x(samples.length - 1), y(n));
+  }
+  ctx.stroke();
+  ctx.strokeStyle = '#57eddc';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(x(0), y(samples[0]));
+  samples.slice(1).forEach((n, i) => ctx.lineTo(x(i + 1), y(n)));
+  ctx.stroke();
+}
+
+function render() {
+  const result = classify(samples);
+  Object.entries(result).forEach(([key, value]) => { $(key).textContent = value; });
+  const alert = result.unusual < result.normal;
+  $('lamp').classList.toggle('on', alert);
+  $('decision').textContent = alert ? 'UNUSUAL · Virtual LED ON' : 'NORMAL · Virtual LED OFF';
+  draw();
+}
+
+function selectPreset(button) {
+  const preset = button.dataset.case;
+  samples = presets[preset];
+  $('amplitude').value = preset === 'normal' ? 12 : 38;
+  $('level').value = 'Preset';
+  buttons.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+  render();
+}
+
+buttons.forEach(button => button.addEventListener('click', () => selectPreset(button)));
+$('amplitude').addEventListener('input', event => {
+  const amplitude = Number(event.target.value);
+  samples = Array.from({length: 16}, (_, i) => 1000 + amplitude * shape[i % shape.length]);
+  $('level').value = amplitude;
+  buttons.forEach(button => button.setAttribute('aria-pressed', 'false'));
+  render();
+});
+new ResizeObserver(draw).observe($('scope'));
+selectPreset(buttons[0]);
+</script>
+</html>
